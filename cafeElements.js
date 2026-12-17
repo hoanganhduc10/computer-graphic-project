@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+let cafeElementsGroup = null;
 
 // Christmas tree placement inside the 30x30 cafe (floor at y = 0)
 const TREE_POSITION_X = 0.5;
@@ -100,11 +101,28 @@ function createChristmasTree() {
   baubleMesh.castShadow = true;
   treeGroup.add(baubleMesh);
 
+<<<<<<< HEAD
   treeGroup.scale.setScalar(TREE_SCALE);
+=======
+    // Night decorative light
+  const treeNightLight = new THREE.PointLight(
+    0xffc66d,
+    2.5,
+    4
+  );
+
+  treeNightLight.position.y = baubleMesh.position.y;
+  treeNightLight.name = 'TreeNightLight';
+
+  treeGroup.add(treeNightLight);
+
+  // --- Placement -----------------------------------------------------------
+>>>>>>> origin/vu
   treeGroup.position.set(TREE_POSITION_X, TREE_GROUND_Y, TREE_POSITION_Z);
 
   return treeGroup;
 }
+
 
 export function createCafeElements() {
   const elementsGroup = new THREE.Group();
@@ -112,5 +130,22 @@ export function createCafeElements() {
 
   elementsGroup.add(createChristmasTree());
 
+  cafeElementsGroup = elementsGroup;
+
   return elementsGroup;
 }
+<<<<<<< HEAD
+=======
+
+// Control Christmas tree night light
+export function setCafeElementsNightMode(nightFactor) {
+
+  const treeLight = cafeElementsGroup?.getObjectByName(
+    'TreeNightLight'
+  );
+
+  if (treeLight) {
+    treeLight.intensity = 2.5 * nightFactor;
+  }
+}
+>>>>>>> origin/vu

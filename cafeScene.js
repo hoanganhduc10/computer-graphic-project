@@ -1,3 +1,8 @@
+<<<<<<< HEAD
+=======
+import { createSnowSystem } from './cafeSnow.js';
+import { createCafeElements, setCafeElementsNightMode } from './cafeElements.js';
+>>>>>>> origin/vu
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createSnowSystem } from './cafeSnow.js';
@@ -617,6 +622,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 document.body.appendChild(renderer.domElement);
 
 const controls = new OrbitControls(camera, renderer.domElement);
+<<<<<<< HEAD
 controls.target.set(0, -6, 0);
 controls.enableDamping = true;
 controls.minDistance = 12;
@@ -639,6 +645,173 @@ snowGlobeGroup.add(createPedestalMesh());
 scene.add(snowGlobeGroup);
 
 // Cafe (lowered inside the globe)
+=======
+
+
+const dayBackground = new THREE.Color(0x87ceeb);
+const nightBackground = new THREE.Color(0x10182f);
+
+scene.background.copy(dayBackground);
+
+
+const hemisphereLight = new THREE.HemisphereLight(
+  0xffffff,
+  0x8d9b72,
+  1.2
+);
+scene.add(hemisphereLight);
+
+const directionalLight = new THREE.DirectionalLight(
+  0xffffff,
+  1.5
+);
+
+directionalLight.position.set(5, 10, 5);
+scene.add(directionalLight);
+
+// Day / Night configuration
+let dayNightFactor = 0;
+let targetTime = 0;
+let autoCycleTime = 0;
+
+let autoMode = true;
+
+const TRANSITION_SPEED = 0.15;
+const AUTO_CYCLE_SPEED = 0.025;
+
+// Update day/night lighting
+function updateDayNight(delta) {
+
+  // Automatic day/night cycle
+  if (autoMode) {
+    autoCycleTime = (autoCycleTime + AUTO_CYCLE_SPEED * delta) % 2;
+
+    targetTime = autoCycleTime <= 1
+      ? autoCycleTime
+      : 2 - autoCycleTime;
+  }
+
+  // Smooth transition
+  const transitionFactor = 1 - Math.exp(
+    -TRANSITION_SPEED * delta * 60
+  );
+
+  dayNightFactor = THREE.MathUtils.lerp(
+    dayNightFactor,
+    targetTime,
+    transitionFactor
+  );
+
+  const t = dayNightFactor;
+
+  // Background
+  scene.background.copy(dayBackground).lerp(
+    nightBackground,
+    t
+  );
+
+  // Hemisphere Light
+  hemisphereLight.color
+    .set(0xffffff)
+    .lerp(new THREE.Color(0x25365f), t);
+
+  hemisphereLight.groundColor
+    .set(0x8d9b72)
+    .lerp(new THREE.Color(0x171b2c), t);
+
+  hemisphereLight.intensity = THREE.MathUtils.lerp(
+    1.2, 0.25, t
+  );
+
+  // Directional Light
+  directionalLight.color
+    .set(0xffffff)
+    .lerp(new THREE.Color(0x879acb), t);
+
+  directionalLight.intensity = THREE.MathUtils.lerp(
+    1.5, 0.15, t
+  );
+
+  // Warm cafe light
+  cafeNightLight.intensity = THREE.MathUtils.lerp(
+    0, 2, t
+  );
+
+  // Christmas tree light
+  setCafeElementsNightMode(t);
+}
+
+// Create Day/Night control panel
+const controlPanel = document.createElement('div');
+
+controlPanel.style.position = 'fixed';
+controlPanel.style.top = '20px';
+controlPanel.style.left = '20px';
+controlPanel.style.zIndex = '1000';
+controlPanel.style.display = 'flex';
+controlPanel.style.gap = '10px';
+
+document.body.appendChild(controlPanel);
+
+// Manual Day/Night button
+const toggleButton = document.createElement('button');
+
+toggleButton.textContent = 'Switch to Night';
+
+toggleButton.onclick = () => {
+
+  // Pause automatic mode
+  autoMode = false;
+
+  // Toggle target state
+  targetTime = dayNightFactor < 0.5 ? 1 : 0;
+
+  updateButtonText();
+};
+
+controlPanel.appendChild(toggleButton);
+
+// Automatic mode button
+const autoButton = document.createElement('button');
+
+autoButton.textContent = 'Enable Auto Mode';
+
+autoButton.onclick = () => {
+
+  autoMode = !autoMode;
+
+  // Start automatic cycle from current state
+  if (autoMode) {
+    autoCycleTime = dayNightFactor <= 1
+      ? dayNightFactor
+      : 2 - dayNightFactor;
+  }
+
+  autoButton.textContent = autoMode
+    ? 'Disable Auto Mode'
+    : 'Enable Auto Mode';
+};
+
+controlPanel.appendChild(autoButton);
+
+// Update button text
+function updateButtonText() {
+  toggleButton.textContent =
+    dayNightFactor < 0.5
+      ? 'Switch to Night'
+      : 'Switch to Day';
+}
+
+const cafeNightLight = new THREE.PointLight(
+  0xffb45c,
+  0,
+  12
+);
+
+cafeNightLight.position.set(0, 2, 0);
+scene.add(cafeNightLight);
+
+>>>>>>> origin/vu
 scene.add(createCafeEnvironment());
 
 // Snow particles: local y = 0 is the snow level, so shift the group down to match
@@ -657,14 +830,30 @@ window.addEventListener('resize', () => {
 // Single animation loop
 const clock = new THREE.Clock();
 
+
 function animate() {
   requestAnimationFrame(animate);
 
+<<<<<<< HEAD
   const delta = Math.min(clock.getDelta(), 0.05);
 
+=======
+  const delta = clock.getDelta();
+
+  // Update Day/Night system
+  updateDayNight(delta);
+
+  // Update snowfall
+>>>>>>> origin/vu
   snowSystem.update(delta);
 
+  // Update camera controls
   controls.update();
+
+  // Update UI
+  updateButtonText();
+
+  // Render scene
   renderer.render(scene, camera);
 }
 
