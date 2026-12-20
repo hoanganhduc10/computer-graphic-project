@@ -29,18 +29,6 @@ const SNOW_RESPAWN_SPREAD = 3.0;
 const SNOW_CAFE_HALF_LIMIT = 16.6;
 const ROOF_CLEARANCE_Y = 19.5;
 
-// Chimney smoke constants (aligned with chimney top at local y = 21.0)
-const CHIMNEY_SMOKE_X = -7.0;
-const CHIMNEY_SMOKE_Z = -8.0;
-const CHIMNEY_SMOKE_START_Y = 21.25;
-const SMOKE_HEX_COUNT = 9;
-const SMOKE_HEX_RADIUS = 0.52;
-const SMOKE_HEX_HEIGHT = 0.42;
-const SMOKE_LIFETIME = 6.2;
-const SMOKE_RISE_HEIGHT = 8.5;
-const SMOKE_COLOR = 0xa8b2bd;
-const SMOKE_MAX_OPACITY = 0.42;
-
 let activeSnowSystem = null;
 
 function createSnowflakeTexture() {
@@ -120,83 +108,6 @@ function placeFlake(positionArray, flakeIndex, atTop) {
   positionArray[positionOffset + 2] = candidateZ;
 }
 
-function createHexSmokeSystem() {
-  const smokeGroup = new THREE.Group();
-  smokeGroup.name = 'ChimneyHexSmoke';
-  smokeGroup.position.set(CHIMNEY_SMOKE_X, CHIMNEY_SMOKE_START_Y, CHIMNEY_SMOKE_Z);
-
-  // Hexagonal prism with gentle volume so each puff reads as a 3D hexagon
-  const hexGeometry = new THREE.CylinderGeometry(
-    SMOKE_HEX_RADIUS * 0.92,
-    SMOKE_HEX_RADIUS,
-    SMOKE_HEX_HEIGHT,
-    6
-  );
-  const hexMeshes = [];
-
-  for (let index = 0; index < SMOKE_HEX_COUNT; index++) {
-    const hexMaterial = new THREE.MeshStandardMaterial({
-      color: SMOKE_COLOR,
-      roughness: 0.95,
-      metalness: 0.0,
-      flatShading: true,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false
-    });
-    const hexMesh = new THREE.Mesh(hexGeometry, hexMaterial);
-    hexMesh.name = `SmokeHex${index + 1}`;
-    hexMesh.renderOrder = 2;
-    hexMesh.userData.phaseOffset = index / SMOKE_HEX_COUNT;
-    hexMesh.userData.driftAngle = index * 1.15;
-    hexMesh.userData.spinSpeed = (index % 2 === 0 ? 1 : -1) * 0.35;
-    smokeGroup.add(hexMesh);
-    hexMeshes.push(hexMesh);
-  }
-
-  let smokeTime = 0;
-
-  function update(dt) {
-    smokeTime += dt;
-
-    for (let index = 0; index < hexMeshes.length; index++) {
-      const hexMesh = hexMeshes[index];
-      const elapsed = smokeTime + hexMesh.userData.phaseOffset * SMOKE_LIFETIME;
-      const t = (elapsed % SMOKE_LIFETIME) / SMOKE_LIFETIME;
-
-      const easeOutHeight = 1 - Math.pow(1 - t, 1.35);
-      const windDriftX = t * 2.2 + Math.sin(t * 2.4 + hexMesh.userData.driftAngle) * 0.35 * t;
-      const driftZ = Math.cos(t * 2.0 + hexMesh.userData.driftAngle) * 0.55 * t;
-
-      hexMesh.position.set(
-        windDriftX,
-        easeOutHeight * SMOKE_RISE_HEIGHT,
-        driftZ
-      );
-
-      hexMesh.rotation.y = smokeTime * hexMesh.userData.spinSpeed + hexMesh.userData.driftAngle;
-      hexMesh.rotation.x = Math.sin(t * 2.2 + hexMesh.userData.driftAngle) * 0.14 * t;
-      hexMesh.rotation.z = Math.cos(t * 1.8 + hexMesh.userData.driftAngle) * 0.14 * t;
-
-      const puffScale = 0.35 + Math.pow(t, 0.75) * 1.25;
-      hexMesh.scale.set(puffScale, puffScale * (0.85 + t * 0.35), puffScale);
-
-      const fadeIn = Math.min(1, t / 0.18);
-      const fadeOut = Math.pow(1 - t, 1.4);
-      hexMesh.material.opacity = SMOKE_MAX_OPACITY * fadeIn * fadeOut;
-    }
-  }
-
-  function dispose() {
-    hexGeometry.dispose();
-    for (const hexMesh of hexMeshes) {
-      hexMesh.material.dispose();
-    }
-  }
-
-  return { smokeGroup, update, dispose };
-}
-
 export function createSnowSystem() {
   const snowGroup = new THREE.Group();
   snowGroup.name = 'CafeSnowGroup';
@@ -247,9 +158,6 @@ export function createSnowSystem() {
   snowPoints.frustumCulled = false;
   snowGroup.add(snowPoints);
 
-  const hexSmoke = createHexSmokeSystem();
-  snowGroup.add(hexSmoke.smokeGroup);
-
   let snowElapsedTime = 0;
   const maxDelta = 0.05;
   const defaultDelta = 0.016;
@@ -292,14 +200,12 @@ export function createSnowSystem() {
     }
 
     snowPositionAttribute.needsUpdate = true;
-    hexSmoke.update(dt);
   }
 
   function dispose() {
     snowGeometry.dispose();
     snowMaterial.dispose();
     snowflakeTexture.dispose();
-    hexSmoke.dispose();
     if (activeSnowSystem === snowSystem) {
       activeSnowSystem = null;
     }
