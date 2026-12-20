@@ -1,12 +1,7 @@
-<<<<<<< HEAD
-=======
 import { createSnowSystem } from './cafeSnow.js';
 import { createCafeElements, setCafeElementsNightMode } from './cafeElements.js';
->>>>>>> origin/vu
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { createSnowSystem } from './cafeSnow.js';
-import { createCafeElements } from './cafeElements.js';
 
 export const GRID_SIZE = 30;
 
@@ -14,12 +9,6 @@ export const GRID_SIZE = 30;
 function buildCafeMap() {
   const mapRows = Array.from({ length: GRID_SIZE }, () => new Array(GRID_SIZE).fill(0));
 
-  // Bar counter block along the back wall
-  for (let rowIndex = 0; rowIndex < 3; rowIndex++) {
-    for (let columnIndex = 0; columnIndex < 12; columnIndex++) {
-      mapRows[rowIndex][columnIndex] = 1;
-    }
-  }
 
   // Table spots in the dining area
   for (let rowIndex = 8; rowIndex < GRID_SIZE - 3; rowIndex += 5) {
@@ -75,13 +64,6 @@ const ROOF_BASE_Y = WALL_HEIGHT + 0.1;
 const ROOF_SNOW_THICKNESS = 0.7;
 const ROOF_SLOPE_LENGTH = Math.hypot(ROOF_HALF_DEPTH, ROOF_RISE);
 const ROOF_SLOPE_ANGLE = Math.atan2(ROOF_RISE, ROOF_HALF_DEPTH);
-
-// Chimney constants
-const CHIMNEY_X = -7.0;
-const CHIMNEY_Z = -8.0;
-const CHIMNEY_SIZE = 2.0;
-const CHIMNEY_BOTTOM_Y = 15.5;
-const CHIMNEY_TOP_Y = 21.0;
 
 // Solid faceted snow bowl: flat top at the snow level, curved wall down to the bottom pole
 function createSnowBaseMesh() {
@@ -209,7 +191,7 @@ function createSnowSlabGeometry(width, thickness, depth) {
   return slabGeometry;
 }
 
-// Pitched roof with snow cap, gable ends and brick chimney (local space)
+// Pitched roof with snow cap and gable ends (local space)
 function createCafeRoof(wallMaterial) {
   const roofGroup = new THREE.Group();
   roofGroup.name = 'CafeRoofGroup';
@@ -292,39 +274,162 @@ function createCafeRoof(wallMaterial) {
     roofGroup.add(gableMesh);
   });
 
-  // Brick chimney, base starts below the slope so there is no gap
-  const chimneyHeight = CHIMNEY_TOP_Y - CHIMNEY_BOTTOM_Y;
-  const chimneyMaterial = new THREE.MeshStandardMaterial({
-    color: 0x9c4a35,
-    roughness: 0.9,
-    metalness: 0.0,
-    flatShading: true
-  });
-  const chimneyMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(CHIMNEY_SIZE, chimneyHeight, CHIMNEY_SIZE),
-    chimneyMaterial
-  );
-  chimneyMesh.name = 'ChimneyBody';
-  chimneyMesh.position.set(CHIMNEY_X, CHIMNEY_BOTTOM_Y + chimneyHeight / 2, CHIMNEY_Z);
-  roofGroup.add(chimneyMesh);
-
-  // Darker brick bands for a low-poly brick look
-  const bandMaterial = new THREE.MeshStandardMaterial({
-    color: 0x7d3a29,
-    roughness: 0.9,
-    metalness: 0.0,
-    flatShading: true
-  });
-  for (let bandIndex = 0; bandIndex < 4; bandIndex++) {
-    const bandMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(CHIMNEY_SIZE + 0.06, 0.12, CHIMNEY_SIZE + 0.06),
-      bandMaterial
-    );
-    bandMesh.name = `ChimneyBand${bandIndex + 1}`;
-    bandMesh.position.set(CHIMNEY_X, CHIMNEY_TOP_Y - 0.8 - bandIndex * 0.9, CHIMNEY_Z);
-    roofGroup.add(bandMesh);
-  }
   return roofGroup;
+}
+
+// Window layout shared by all walls (local y, floor at 0)
+const WINDOW_Y_MIN = 2.8;
+const WINDOW_Y_MAX = 6.6;
+const WINDOW_FRAME_THICKNESS = 0.16;
+const WINDOW_FRAME_EXTRA_DEPTH = 0.08;
+const WINDOW_GLASS_DEPTH = 0.04;
+const WALL_EPSILON = 1e-6;
+
+function makeWindowOpening(start, end) {
+  return { start, end, yMin: WINDOW_Y_MIN, yMax: WINDOW_Y_MAX };
+}
+
+// Checks openings against wall bounds, wall height and each other
+function validateWallOpenings(wallName, uMin, uMax, cutouts) {
+  if (WALL_HEIGHT > ROOF_BASE_Y) {
+    throw new Error(`${wallName}: WALL_HEIGHT exceeds ROOF_BASE_Y`);
+  }
+
+  const minWindowSize = WINDOW_FRAME_THICKNESS * 4;
+  cutouts.forEach((cutout, cutoutIndex) => {
+    const label = `${wallName} opening ${cutoutIndex + 1}`;
+    if (!(cutout.start < cutout.end)) {
+      throw new Error(`${label}: start must be less than end`);
+    }
+    if (cutout.start < uMin - WALL_EPSILON || cutout.end > uMax + WALL_EPSILON) {
+      throw new Error(`${label}: outside wall range [${uMin}, ${uMax}]`);
+    }
+    if (cutout.yMin < 0 || !(cutout.yMin < cutout.yMax)) {
+      throw new Error(`${label}: invalid vertical range`);
+    }
+    if (WALL_HEIGHT - cutout.yMax <= WALL_EPSILON) {
+      throw new Error(`${label}: upper wall height must stay positive`);
+    }
+    if (
+      cutout.kind === 'window' &&
+      (cutout.end - cutout.start < minWindowSize || cutout.yMax - cutout.yMin < minWindowSize)
+    ) {
+      throw new Error(`${label}: window too small for its frame`);
+    }
+  });
+
+  for (let cutoutIndex = 1; cutoutIndex < cutouts.length; cutoutIndex++) {
+    if (cutouts[cutoutIndex].start < cutouts[cutoutIndex - 1].end - WALL_EPSILON) {
+      throw new Error(`${wallName}: openings ${cutoutIndex} and ${cutoutIndex + 1} overlap`);
+    }
+  }
+}
+
+// Builds one wall from non-overlapping boxes around its openings, with a 2x2 window in each window opening.
+// axis 'x': wall runs along x at z = fixedPos. axis 'z': wall runs along z at x = fixedPos.
+// windows: [{ start, end, yMin, yMax }], door: { start, end, height } (wall-axis units)
+function buildSegmentedWallWithWindows({
+  name,
+  axis,
+  fixedPos,
+  uMin,
+  uMax,
+  windows = [],
+  door = null,
+  wallMaterial,
+  frameMaterial,
+  glassMaterial
+}) {
+  const wallGroup = new THREE.Group();
+  wallGroup.name = name;
+
+  const cutouts = windows.map((windowSpec) => ({ ...windowSpec, kind: 'window' }));
+  if (door) {
+    cutouts.push({ start: door.start, end: door.end, yMin: 0, yMax: door.height, kind: 'door' });
+  }
+  cutouts.sort((first, second) => first.start - second.start);
+  validateWallOpenings(name, uMin, uMax, cutouts);
+
+  // Box spanning uA..uB along the wall and y0..y1, centered on the wall line
+  function addBox(parent, meshName, material, uA, uB, y0, y1, depth) {
+    const along = uB - uA;
+    const height = y1 - y0;
+    if (along <= WALL_EPSILON || height <= WALL_EPSILON) return;
+
+    const boxGeometry =
+      axis === 'x'
+        ? new THREE.BoxGeometry(along, height, depth)
+        : new THREE.BoxGeometry(depth, height, along);
+    const boxMesh = new THREE.Mesh(boxGeometry, material);
+    const alongCenter = (uA + uB) / 2;
+    const heightCenter = (y0 + y1) / 2;
+    if (axis === 'x') {
+      boxMesh.position.set(alongCenter, heightCenter, fixedPos);
+    } else {
+      boxMesh.position.set(fixedPos, heightCenter, alongCenter);
+    }
+    boxMesh.name = meshName;
+    parent.add(boxMesh);
+  }
+
+  // 2x2 framed window: outer frame, center mullion, center transom, glass
+  function addWindow(windowId, opening) {
+    const windowGroup = new THREE.Group();
+    windowGroup.name = windowId;
+
+    const frameThickness = WINDOW_FRAME_THICKNESS;
+    const frameDepth = WALL_THICKNESS + WINDOW_FRAME_EXTRA_DEPTH;
+    const { start, end, yMin, yMax } = opening;
+    const innerStart = start + frameThickness;
+    const innerEnd = end - frameThickness;
+    const innerYMin = yMin + frameThickness;
+    const innerYMax = yMax - frameThickness;
+    const centerU = (start + end) / 2;
+    const centerY = (yMin + yMax) / 2;
+    const halfFrame = frameThickness / 2;
+
+    addBox(windowGroup, `${windowId}FrameBottom`, frameMaterial, start, end, yMin, innerYMin, frameDepth);
+    addBox(windowGroup, `${windowId}FrameTop`, frameMaterial, start, end, innerYMax, yMax, frameDepth);
+    addBox(windowGroup, `${windowId}FrameStart`, frameMaterial, start, innerStart, innerYMin, innerYMax, frameDepth);
+    addBox(windowGroup, `${windowId}FrameEnd`, frameMaterial, innerEnd, end, innerYMin, innerYMax, frameDepth);
+
+    // Transom is slightly shallower than the mullion so crossing faces do not z-fight
+    addBox(windowGroup, `${windowId}Mullion`, frameMaterial, centerU - halfFrame, centerU + halfFrame, innerYMin, innerYMax, frameDepth);
+    addBox(windowGroup, `${windowId}Transom`, frameMaterial, innerStart, innerEnd, centerY - halfFrame, centerY + halfFrame, frameDepth - 0.02);
+
+    addBox(windowGroup, `${windowId}Glass`, glassMaterial, innerStart, innerEnd, innerYMin, innerYMax, WINDOW_GLASS_DEPTH);
+
+    wallGroup.add(windowGroup);
+  }
+
+  // Slice the wall in order: full-height spans, then lower/upper pieces per opening
+  let cursor = uMin;
+  let segmentCount = 0;
+  let windowCount = 0;
+
+  cutouts.forEach((cutout) => {
+    if (cutout.start - cursor > WALL_EPSILON) {
+      segmentCount += 1;
+      addBox(wallGroup, `${name}Segment${segmentCount}`, wallMaterial, cursor, cutout.start, 0, WALL_HEIGHT, WALL_THICKNESS);
+    }
+
+    const prefix = cutout.kind === 'door' ? `${name}Door` : `${name}Window${windowCount + 1}`;
+    addBox(wallGroup, `${prefix}Lower`, wallMaterial, cutout.start, cutout.end, 0, cutout.yMin, WALL_THICKNESS);
+    addBox(wallGroup, `${prefix}Upper`, wallMaterial, cutout.start, cutout.end, cutout.yMax, WALL_HEIGHT, WALL_THICKNESS);
+
+    if (cutout.kind === 'window') {
+      windowCount += 1;
+      addWindow(`${name}Window${windowCount}`, cutout);
+    }
+    cursor = cutout.end;
+  });
+
+  if (uMax - cursor > WALL_EPSILON) {
+    segmentCount += 1;
+    addBox(wallGroup, `${name}Segment${segmentCount}`, wallMaterial, cursor, uMax, 0, WALL_HEIGHT, WALL_THICKNESS);
+  }
+
+  return wallGroup;
 }
 
 export function createCafeEnvironment() {
@@ -355,7 +460,6 @@ export function createCafeEnvironment() {
   const wallsGroup = new THREE.Group();
   wallsGroup.name = 'CafeWalls';
 
-  const wallHeight = WALL_HEIGHT;
   const wallThickness = WALL_THICKNESS;
   const halfGrid = HALF_GRID;
 
@@ -365,166 +469,87 @@ export function createCafeEnvironment() {
     metalness: 0.0
   });
 
-  // Back wall
-  const backWallGeometry = new THREE.BoxGeometry(GRID_SIZE + wallThickness * 2, wallHeight, wallThickness);
-  const backWallMesh = new THREE.Mesh(backWallGeometry, wallMaterial);
-  backWallMesh.position.set(0, wallHeight / 2, -halfGrid - wallThickness / 2);
-  backWallMesh.name = 'BackWall';
-  wallsGroup.add(backWallMesh);
-
-  // Left wall (with window opening)
-  const leftWallGroup = new THREE.Group();
-  leftWallGroup.name = 'LeftWallGroup';
-
-  const windowZMin = -4.5;
-  const windowZMax = 4.5;
-  const windowYMin = 2.6;
-  const windowYMax = 6.2;
-  const wallXPos = -halfGrid - wallThickness / 2;
-
-  // Lower wall below window
-  const lowerWallGeo = new THREE.BoxGeometry(wallThickness, windowYMin, GRID_SIZE);
-  const lowerWallMesh = new THREE.Mesh(lowerWallGeo, wallMaterial);
-  lowerWallMesh.position.set(wallXPos, windowYMin / 2, 0);
-  lowerWallMesh.name = 'LeftWallLower';
-  leftWallGroup.add(lowerWallMesh);
-
-  // Upper wall above window
-  const upperWallHeight = wallHeight - windowYMax;
-  const upperWallGeo = new THREE.BoxGeometry(wallThickness, upperWallHeight, GRID_SIZE);
-  const upperWallMesh = new THREE.Mesh(upperWallGeo, wallMaterial);
-  upperWallMesh.position.set(wallXPos, windowYMax + upperWallHeight / 2, 0);
-  upperWallMesh.name = 'LeftWallUpper';
-  leftWallGroup.add(upperWallMesh);
-
-  // Rear and front side segments at window height
-  const windowHeight = windowYMax - windowYMin;
-  const rearDepth = windowZMin - (-halfGrid);
-  const rearCenterZ = -halfGrid + rearDepth / 2;
-  const rearWallGeo = new THREE.BoxGeometry(wallThickness, windowHeight, rearDepth);
-  const rearWallMesh = new THREE.Mesh(rearWallGeo, wallMaterial);
-  rearWallMesh.position.set(wallXPos, windowYMin + windowHeight / 2, rearCenterZ);
-  rearWallMesh.name = 'LeftWallRear';
-  leftWallGroup.add(rearWallMesh);
-
-  const frontDepth = halfGrid - windowZMax;
-  const frontCenterZ = windowZMax + frontDepth / 2;
-  const frontWallGeo = new THREE.BoxGeometry(wallThickness, windowHeight, frontDepth);
-  const frontWallMesh = new THREE.Mesh(frontWallGeo, wallMaterial);
-  frontWallMesh.position.set(wallXPos, windowYMin + windowHeight / 2, frontCenterZ);
-  frontWallMesh.name = 'LeftWallFront';
-  leftWallGroup.add(frontWallMesh);
-
-  // Window frame and glass
-  const windowWidth = windowZMax - windowZMin;
-  const windowCenterZ = (windowZMin + windowZMax) / 2;
-  const windowCenterY = (windowYMin + windowYMax) / 2;
-  const frameThickness = 0.16;
-
+  // Shared window materials
   const frameMaterial = new THREE.MeshStandardMaterial({
     color: 0x6b4f3b,
     roughness: 0.6,
     metalness: 0.05
   });
-
-  const horizFrameGeo = new THREE.BoxGeometry(wallThickness + 0.08, frameThickness, windowWidth);
-  const topFrameMesh = new THREE.Mesh(horizFrameGeo, frameMaterial);
-  topFrameMesh.position.set(wallXPos, windowYMax - frameThickness / 2, windowCenterZ);
-  topFrameMesh.name = 'WindowTopFrame';
-  leftWallGroup.add(topFrameMesh);
-
-  const bottomFrameMesh = new THREE.Mesh(horizFrameGeo, frameMaterial);
-  bottomFrameMesh.position.set(wallXPos, windowYMin + frameThickness / 2, windowCenterZ);
-  bottomFrameMesh.name = 'WindowBottomFrame';
-  leftWallGroup.add(bottomFrameMesh);
-
-  const vertFrameGeo = new THREE.BoxGeometry(wallThickness + 0.08, windowHeight, frameThickness);
-  const rearFrameMesh = new THREE.Mesh(vertFrameGeo, frameMaterial);
-  rearFrameMesh.position.set(wallXPos, windowCenterY, windowZMin + frameThickness / 2);
-  rearFrameMesh.name = 'WindowRearFrame';
-  leftWallGroup.add(rearFrameMesh);
-
-  const frontFrameMesh = new THREE.Mesh(vertFrameGeo, frameMaterial);
-  frontFrameMesh.position.set(wallXPos, windowCenterY, windowZMax - frameThickness / 2);
-  frontFrameMesh.name = 'WindowFrontFrame';
-  leftWallGroup.add(frontFrameMesh);
-
-  const centerMullionMesh = new THREE.Mesh(vertFrameGeo, frameMaterial);
-  centerMullionMesh.position.set(wallXPos, windowCenterY, windowCenterZ);
-  centerMullionMesh.name = 'WindowCenterMullion';
-  leftWallGroup.add(centerMullionMesh);
-  const centerTransomMesh = new THREE.Mesh(horizFrameGeo, frameMaterial);
-  centerTransomMesh.position.set(wallXPos, windowCenterY, windowCenterZ);
-  centerTransomMesh.name = 'WindowCenterTransom';
-  leftWallGroup.add(centerTransomMesh);
-
-  const glassGeo = new THREE.BoxGeometry(0.04, windowHeight - frameThickness * 2, windowWidth - frameThickness * 2);
-  const glassMat = new THREE.MeshStandardMaterial({
+  const glassMaterial = new THREE.MeshStandardMaterial({
     color: 0x87ceeb,
     transparent: true,
     opacity: 0.35,
     roughness: 0.1,
     metalness: 0.1
   });
-  const glassMesh = new THREE.Mesh(glassGeo, glassMat);
-  glassMesh.position.set(wallXPos, windowCenterY, windowCenterZ);
-  glassMesh.name = 'WindowGlass';
-  leftWallGroup.add(glassMesh);
 
-  wallsGroup.add(leftWallGroup);
+  const wallBuildBase = { wallMaterial, frameMaterial, glassMaterial };
 
-  // Right wall
-  const rightWallGeometry = new THREE.BoxGeometry(wallThickness, wallHeight, GRID_SIZE);
-  const rightWallMesh = new THREE.Mesh(rightWallGeometry, wallMaterial);
-  rightWallMesh.position.set(halfGrid + wallThickness / 2, wallHeight / 2, 0);
-  rightWallMesh.name = 'RightWall';
-  wallsGroup.add(rightWallMesh);
+  // Back and front walls run past the corners; left and right walls fit between them
+  const outerMin = -halfGrid - wallThickness;
+  const outerMax = halfGrid + wallThickness;
 
-  cafeGroup.add(wallsGroup);
+  // Back wall (Zones 1 & 2): left side stays clear for the bar counter
+  wallsGroup.add(
+    buildSegmentedWallWithWindows({
+      ...wallBuildBase,
+      name: 'BackWall',
+      axis: 'x',
+      fixedPos: -halfGrid - wallThickness / 2,
+      uMin: outerMin,
+      uMax: outerMax,
+      windows: [makeWindowOpening(8.0, 13.5)]
+    })
+  );
 
-  // Front wall (with doorway opening)
-  const frontWallGroup = new THREE.Group();
-  frontWallGroup.name = 'FrontWallGroup';
+  // Left wall (Zones 1 & 3)
+  wallsGroup.add(
+    buildSegmentedWallWithWindows({
+      ...wallBuildBase,
+      name: 'LeftWall',
+      axis: 'z',
+      fixedPos: -halfGrid - wallThickness / 2,
+      uMin: -halfGrid,
+      uMax: halfGrid,
+      windows: [ makeWindowOpening(5.5, 12.5)]
+    })
+  );
 
+  // Right wall (Zones 2 & 4)
+  wallsGroup.add(
+    buildSegmentedWallWithWindows({
+      ...wallBuildBase,
+      name: 'RightWall',
+      axis: 'z',
+      fixedPos: halfGrid + wallThickness / 2,
+      uMin: -halfGrid,
+      uMax: halfGrid,
+      windows: [makeWindowOpening(-12.5, -5.5), makeWindowOpening(5.5, 12.5)]
+    })
+  );
+
+  // Front wall (Zones 3 & 4): doorway plus windows in the remaining spans
   const frontWallZPos = halfGrid + wallThickness / 2;
   const doorXMin = 3.0;
   const doorXMax = 8.0;
   const doorWidth = doorXMax - doorXMin;
   const doorHeight = 5.8;
 
-  // Left segment of front wall
-  const frontLeftMinX = -halfGrid - wallThickness;
-  const frontLeftWidth = doorXMin - frontLeftMinX;
-  const frontLeftGeo = new THREE.BoxGeometry(frontLeftWidth, wallHeight, wallThickness);
-  const frontLeftMesh = new THREE.Mesh(frontLeftGeo, wallMaterial);
-  frontLeftMesh.position.set(frontLeftMinX + frontLeftWidth / 2, wallHeight / 2, frontWallZPos);
-  frontLeftMesh.name = 'FrontWallLeft';
-  frontWallGroup.add(frontLeftMesh);
-
-  // Right segment of front wall
-  const frontRightMaxX = halfGrid + wallThickness;
-  const frontRightWidth = frontRightMaxX - doorXMax;
-  const frontRightGeo = new THREE.BoxGeometry(frontRightWidth, wallHeight, wallThickness);
-  const frontRightMesh = new THREE.Mesh(frontRightGeo, wallMaterial);
-  frontRightMesh.position.set(doorXMax + frontRightWidth / 2, wallHeight / 2, frontWallZPos);
-  frontRightMesh.name = 'FrontWallRight';
-  frontWallGroup.add(frontRightMesh);
-
-  // Header wall above the doorway
-  const doorHeaderHeight = wallHeight - doorHeight;
-  const doorHeaderGeo = new THREE.BoxGeometry(doorWidth, doorHeaderHeight, wallThickness);
-  const doorHeaderMesh = new THREE.Mesh(doorHeaderGeo, wallMaterial);
-  doorHeaderMesh.position.set((doorXMin + doorXMax) / 2, doorHeight + doorHeaderHeight / 2, frontWallZPos);
-  doorHeaderMesh.name = 'FrontWallDoorHeader';
-  frontWallGroup.add(doorHeaderMesh);
+  const frontWallGroup = buildSegmentedWallWithWindows({
+    ...wallBuildBase,
+    name: 'FrontWall',
+    axis: 'x',
+    fixedPos: frontWallZPos,
+    uMin: outerMin,
+    uMax: outerMax,
+    windows: [makeWindowOpening(-12.5, -4.5), makeWindowOpening(10.0, 13.8)],
+    door: { start: doorXMin, end: doorXMax, height: doorHeight }
+  });
+  frontWallGroup.name = 'FrontWallGroup';
 
   // Wooden door frame
   const doorFrameThickness = 0.16;
-  const doorFrameMat = new THREE.MeshStandardMaterial({
-    color: 0x6b4f3b,
-    roughness: 0.6,
-    metalness: 0.05
-  });
+  const doorFrameMat = frameMaterial;
 
   const doorSideFrameGeo = new THREE.BoxGeometry(doorFrameThickness, doorHeight, wallThickness + 0.08);
   const doorLeftFrame = new THREE.Mesh(doorSideFrameGeo, doorFrameMat);
@@ -544,55 +569,10 @@ export function createCafeEnvironment() {
   frontWallGroup.add(doorTopFrame);
 
   wallsGroup.add(frontWallGroup);
+  cafeGroup.add(wallsGroup);
 
-  // Bar counter along the back wall
-  const counterGroup = new THREE.Group();
-  counterGroup.name = 'BarCounter';
-
-  const counterWidth = 18.0;
-  const counterHeight = 2.2;
-  const counterDepth = 2.4;
-  const counterTopThickness = 0.16;
-
-  // Counter spans x from -12 to 6, about 1.2 units off the back wall
-  const counterX = -3.0;
-  const counterZ = -halfGrid + 1.2 + counterDepth / 2;
-
-  const counterBodyMaterial = new THREE.MeshStandardMaterial({
-    color: 0x7c5338,
-    roughness: 0.7,
-    metalness: 0.05
-  });
-
-  const counterTopMaterial = new THREE.MeshStandardMaterial({
-    color: 0xc89d6c,
-    roughness: 0.65,
-    metalness: 0.05
-  });
-
-  const counterBodyGeo = new THREE.BoxGeometry(counterWidth, counterHeight, counterDepth);
-  const counterBodyMesh = new THREE.Mesh(counterBodyGeo, counterBodyMaterial);
-  counterBodyMesh.position.set(counterX, counterHeight / 2, counterZ);
-  counterBodyMesh.name = 'CounterBase';
-  counterGroup.add(counterBodyMesh);
-
-  const counterTopGeo = new THREE.BoxGeometry(
-    counterWidth + 0.24,
-    counterTopThickness,
-    counterDepth + 0.24
-  );
-  const counterTopMesh = new THREE.Mesh(counterTopGeo, counterTopMaterial);
-  counterTopMesh.position.set(
-    counterX,
-    counterHeight + counterTopThickness / 2,
-    counterZ
-  );
-  counterTopMesh.name = 'CounterTop';
-  counterGroup.add(counterTopMesh);
-
-  cafeGroup.add(counterGroup);
-
-  // Roof with snow cap and chimney
+  
+  // Roof with snow cap
   cafeGroup.add(createCafeRoof(wallMaterial));
 
   // Elements (tree, props, etc.)
@@ -604,6 +584,7 @@ export function createCafeEnvironment() {
   return cafeGroup;
 }
 
+
 // Scene, camera, renderer
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0b1226);
@@ -611,7 +592,7 @@ scene.background = new THREE.Color(0x0b1226);
 const camera = new THREE.PerspectiveCamera(
   60,
   window.innerWidth / window.innerHeight,
-  0.1,
+  0.05, // smaller near plane so very close zooms do not clip into walls and furniture
   300
 );
 camera.position.set(28, 22, 38);
@@ -622,18 +603,49 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 document.body.appendChild(renderer.domElement);
 
 const controls = new OrbitControls(camera, renderer.domElement);
-<<<<<<< HEAD
 controls.target.set(0, -6, 0);
 controls.enableDamping = true;
-controls.minDistance = 12;
+controls.dampingFactor = 0.08;
+
+// Zoom: get much closer, and zoom toward the cursor so any corner of the cafe can be inspected
+controls.minDistance = 1.5;
 controls.maxDistance = 150;
+controls.zoomSpeed = 1.4;
+controls.zoomToCursor = true;
+
+// Rotate: full freedom, including looking up from the floor and straight down from above
+controls.enableRotate = true;
+controls.rotateSpeed = 1.0;
+controls.minPolarAngle = 0;
+controls.maxPolarAngle = Math.PI;
+controls.minAzimuthAngle = -Infinity;
+controls.maxAzimuthAngle = Infinity;
+
+// Pan: right mouse drag / two-finger drag, plus arrow keys; moves parallel to the screen
+controls.enablePan = true;
+controls.screenSpacePanning = true;
+controls.panSpeed = 1.2;
+controls.keyPanSpeed = 20;
+controls.listenToKeyEvents(window);
+
+// Keep the orbit target inside a loose box around the globe so the view cannot get lost
+const CONTROLS_TARGET_LIMIT = { xz: 40, yMin: -40, yMax: 30 };
+controls.addEventListener('change', () => {
+  const orbitTarget = controls.target;
+  const clampedX = THREE.MathUtils.clamp(orbitTarget.x, -CONTROLS_TARGET_LIMIT.xz, CONTROLS_TARGET_LIMIT.xz);
+  const clampedY = THREE.MathUtils.clamp(orbitTarget.y, CONTROLS_TARGET_LIMIT.yMin, CONTROLS_TARGET_LIMIT.yMax);
+  const clampedZ = THREE.MathUtils.clamp(orbitTarget.z, -CONTROLS_TARGET_LIMIT.xz, CONTROLS_TARGET_LIMIT.xz);
+  if (clampedX !== orbitTarget.x || clampedY !== orbitTarget.y || clampedZ !== orbitTarget.z) {
+    orbitTarget.set(clampedX, clampedY, clampedZ);
+  }
+});
 controls.update();
 
 // Lighting
 scene.add(new THREE.AmbientLight(0xffffff, 0.8));
 
 const directionalLight = new THREE.DirectionalLight(0xffffff, 1);
-directionalLight.position.set(15, 30, 15);
+directionalLight.position.set(5, 10, 5);
 scene.add(directionalLight);
 
 // Globe parts (world space)
@@ -644,15 +656,10 @@ snowGlobeGroup.add(createGlassDomeGroup());
 snowGlobeGroup.add(createPedestalMesh());
 scene.add(snowGlobeGroup);
 
-// Cafe (lowered inside the globe)
-=======
-
-
 const dayBackground = new THREE.Color(0x87ceeb);
 const nightBackground = new THREE.Color(0x10182f);
 
 scene.background.copy(dayBackground);
-
 
 const hemisphereLight = new THREE.HemisphereLight(
   0xffffff,
@@ -660,14 +667,6 @@ const hemisphereLight = new THREE.HemisphereLight(
   1.2
 );
 scene.add(hemisphereLight);
-
-const directionalLight = new THREE.DirectionalLight(
-  0xffffff,
-  1.5
-);
-
-directionalLight.position.set(5, 10, 5);
-scene.add(directionalLight);
 
 // Day / Night configuration
 let dayNightFactor = 0;
@@ -811,7 +810,7 @@ const cafeNightLight = new THREE.PointLight(
 cafeNightLight.position.set(0, 2, 0);
 scene.add(cafeNightLight);
 
->>>>>>> origin/vu
+// Cafe (lowered inside the globe)
 scene.add(createCafeEnvironment());
 
 // Snow particles: local y = 0 is the snow level, so shift the group down to match
@@ -830,21 +829,14 @@ window.addEventListener('resize', () => {
 // Single animation loop
 const clock = new THREE.Clock();
 
-
 function animate() {
   requestAnimationFrame(animate);
 
-<<<<<<< HEAD
   const delta = Math.min(clock.getDelta(), 0.05);
-
-=======
-  const delta = clock.getDelta();
-
   // Update Day/Night system
   updateDayNight(delta);
 
   // Update snowfall
->>>>>>> origin/vu
   snowSystem.update(delta);
 
   // Update camera controls
