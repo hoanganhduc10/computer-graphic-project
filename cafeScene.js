@@ -1,5 +1,6 @@
 import { createSnowSystem } from './cafeSnow.js';
 import { createCafeElements, setCafeElementsNightMode } from './cafeElements.js';
+import { createCafeLights } from './cafeLight.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
@@ -432,6 +433,39 @@ function buildSegmentedWallWithWindows({
   return wallGroup;
 }
 
+// Second doorway on the left wall (u = world z). Change these two values to slide it along the wall.
+const SIDE_DOOR_Z_MIN = 0.0;
+const SIDE_DOOR_Z_MAX = 5.0;
+
+// Shared by both doorways
+const DOOR_HEIGHT = 5.8;
+const DOOR_FRAME_THICKNESS = 0.16;
+
+// Wooden left / right / top frame. axis and fixedPos match the wall the door is cut into.
+function addDoorFrame({ wallGroup, namePrefix, axis, fixedPos, start, end, material }) {
+  const depth = WALL_THICKNESS + 0.08;
+
+  function addPiece(meshName, along, height, alongCenter, heightCenter) {
+    const geometry =
+      axis === 'x'
+        ? new THREE.BoxGeometry(along, height, depth)
+        : new THREE.BoxGeometry(depth, height, along);
+    const mesh = new THREE.Mesh(geometry, material);
+    if (axis === 'x') {
+      mesh.position.set(alongCenter, heightCenter, fixedPos);
+    } else {
+      mesh.position.set(fixedPos, heightCenter, alongCenter);
+    }
+    mesh.name = `${namePrefix}${meshName}`;
+    wallGroup.add(mesh);
+  }
+
+  const half = DOOR_FRAME_THICKNESS / 2;
+  addPiece('LeftFrame', DOOR_FRAME_THICKNESS, DOOR_HEIGHT, start + half, DOOR_HEIGHT / 2);
+  addPiece('RightFrame', DOOR_FRAME_THICKNESS, DOOR_HEIGHT, end - half, DOOR_HEIGHT / 2);
+  addPiece('TopFrame', end - start, DOOR_FRAME_THICKNESS, (start + end) / 2, DOOR_HEIGHT - half);
+}
+
 export function createCafeEnvironment() {
   // Everything in this group uses local y = 0 as the cafe floor
   const cafeGroup = new THREE.Group();
@@ -502,18 +536,28 @@ export function createCafeEnvironment() {
     })
   );
 
-  // Left wall (Zones 1 & 3)
-  wallsGroup.add(
-    buildSegmentedWallWithWindows({
-      ...wallBuildBase,
-      name: 'LeftWall',
-      axis: 'z',
-      fixedPos: -halfGrid - wallThickness / 2,
-      uMin: -halfGrid,
-      uMax: halfGrid,
-      windows: [ makeWindowOpening(5.5, 12.5)]
-    })
-  );
+  // Left wall (Zones 1 & 3): window plus the second doorway
+  const leftWallXPos = -halfGrid - wallThickness / 2;
+  const leftWallGroup = buildSegmentedWallWithWindows({
+    ...wallBuildBase,
+    name: 'LeftWall',
+    axis: 'z',
+    fixedPos: leftWallXPos,
+    uMin: -halfGrid,
+    uMax: halfGrid,
+    windows: [ makeWindowOpening(5.5, 12.5)],
+    door: { start: SIDE_DOOR_Z_MIN, end: SIDE_DOOR_Z_MAX, height: DOOR_HEIGHT }
+  });
+  addDoorFrame({
+    wallGroup: leftWallGroup,
+    namePrefix: 'SideDoor',
+    axis: 'z',
+    fixedPos: leftWallXPos,
+    start: SIDE_DOOR_Z_MIN,
+    end: SIDE_DOOR_Z_MAX,
+    material: frameMaterial
+  });
+  wallsGroup.add(leftWallGroup);
 
   // Right wall (Zones 2 & 4)
   wallsGroup.add(
@@ -532,8 +576,6 @@ export function createCafeEnvironment() {
   const frontWallZPos = halfGrid + wallThickness / 2;
   const doorXMin = 3.0;
   const doorXMax = 8.0;
-  const doorWidth = doorXMax - doorXMin;
-  const doorHeight = 5.8;
 
   const frontWallGroup = buildSegmentedWallWithWindows({
     ...wallBuildBase,
@@ -543,30 +585,20 @@ export function createCafeEnvironment() {
     uMin: outerMin,
     uMax: outerMax,
     windows: [makeWindowOpening(-12.5, -4.5), makeWindowOpening(10.0, 13.8)],
-    door: { start: doorXMin, end: doorXMax, height: doorHeight }
+    door: { start: doorXMin, end: doorXMax, height: DOOR_HEIGHT }
   });
   frontWallGroup.name = 'FrontWallGroup';
 
   // Wooden door frame
-  const doorFrameThickness = 0.16;
-  const doorFrameMat = frameMaterial;
-
-  const doorSideFrameGeo = new THREE.BoxGeometry(doorFrameThickness, doorHeight, wallThickness + 0.08);
-  const doorLeftFrame = new THREE.Mesh(doorSideFrameGeo, doorFrameMat);
-  doorLeftFrame.position.set(doorXMin + doorFrameThickness / 2, doorHeight / 2, frontWallZPos);
-  doorLeftFrame.name = 'DoorLeftFrame';
-  frontWallGroup.add(doorLeftFrame);
-
-  const doorRightFrame = new THREE.Mesh(doorSideFrameGeo, doorFrameMat);
-  doorRightFrame.position.set(doorXMax - doorFrameThickness / 2, doorHeight / 2, frontWallZPos);
-  doorRightFrame.name = 'DoorRightFrame';
-  frontWallGroup.add(doorRightFrame);
-
-  const doorTopFrameGeo = new THREE.BoxGeometry(doorWidth, doorFrameThickness, wallThickness + 0.08);
-  const doorTopFrame = new THREE.Mesh(doorTopFrameGeo, doorFrameMat);
-  doorTopFrame.position.set((doorXMin + doorXMax) / 2, doorHeight - doorFrameThickness / 2, frontWallZPos);
-  doorTopFrame.name = 'DoorTopFrame';
-  frontWallGroup.add(doorTopFrame);
+  addDoorFrame({
+    wallGroup: frontWallGroup,
+    namePrefix: 'Door',
+    axis: 'x',
+    fixedPos: frontWallZPos,
+    start: doorXMin,
+    end: doorXMax,
+    material: frameMaterial
+  });
 
   wallsGroup.add(frontWallGroup);
   cafeGroup.add(wallsGroup);
@@ -577,7 +609,7 @@ export function createCafeEnvironment() {
 
   // Elements (tree, props, etc.)
   cafeGroup.add(createCafeElements());
-
+  cafeGroup.add(createCafeLights());
   // Lower the whole cafe so its floor sits on the snow level
   cafeGroup.position.y = SNOW_LEVEL_Y;
 
