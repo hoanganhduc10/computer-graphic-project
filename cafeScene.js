@@ -3,6 +3,7 @@ import { createCafeElements, setCafeElementsNightMode } from './cafeElements.js'
 import { createCafeLights } from './cafeLight.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import {createCafeRobot, runDemoLoop} from "./robot.js";
 
 export const GRID_SIZE = 30;
 
@@ -509,12 +510,17 @@ export function createCafeEnvironment() {
     roughness: 0.6,
     metalness: 0.05
   });
-  const glassMaterial = new THREE.MeshStandardMaterial({
-    color: 0x87ceeb,
+
+  const glassMaterial = new THREE.MeshPhysicalMaterial({
+    color: 0xc5e6f7,
     transparent: true,
-    opacity: 0.35,
-    roughness: 0.1,
-    metalness: 0.1
+    opacity: 0.22,
+    roughness: 0.08,
+    metalness: 0.0,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    depthWrite: false,
+    side: THREE.DoubleSide
   });
 
   const wallBuildBase = { wallMaterial, frameMaterial, glassMaterial };
@@ -634,10 +640,93 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 document.body.appendChild(renderer.domElement);
 
+// Camera mode panel
+const cameraPanel = document.createElement('div');
+
+cameraPanel.style.cssText = `
+  position: fixed;
+  top: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 10px;
+  z-index: 1000;
+`;
+
+document.body.appendChild(cameraPanel);
+
+const cameraModes = [
+  { id: 'overview', label: 'Toàn cảnh' },
+  { id: 'free', label: 'Xoay tự do' },
+  { id: 'follow', label: 'Theo robot' }
+];
+
+const cameraButtons = {};
+
+cameraModes.forEach(mode => {
+  const button = document.createElement('button');
+
+  button.textContent = mode.label;
+
+  button.style.cssText = `
+    padding: 10px 18px;
+    border: none;
+    border-radius: 8px;
+    background: #34495e;
+    color: white;
+    font-size: 14px;
+    cursor: pointer;
+  `;
+
+  button.addEventListener('click', () => {
+    setCameraMode(mode.id);
+  });
+
+  cameraPanel.appendChild(button);
+  cameraButtons[mode.id] = button;
+  });
+
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(0, -6, 0);
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
+
+// ==============================
+// CAMERA MODES
+// ==============================
+
+let cameraMode = 'overview';
+
+const overviewPosition = new THREE.Vector3(65, 45, 75);
+const overviewTarget = new THREE.Vector3(0, -5, 0);
+
+const followOffset = new THREE.Vector3(8, 6, 10);
+
+function setCameraMode(mode) {
+  cameraMode = mode;
+
+  controls.enabled = mode === 'free';
+
+  if (mode === 'overview') {
+    camera.position.copy(overviewPosition);
+    controls.target.copy(overviewTarget);
+  }
+
+  if (mode === 'free') {
+    // Giữ nguyên góc camera hiện tại
+  }
+
+  if (mode === 'follow') {
+    // Camera được cập nhật trong animate()
+  }
+
+  controls.update();
+
+  Object.entries(cameraButtons).forEach(([id, button]) => {
+    button.style.background =
+      id === mode ? '#e67e22' : '#34495e';
+  });
+}
 
 // Zoom: get much closer, and zoom toward the cursor so any corner of the cafe can be inspected
 controls.minDistance = 1.5;
@@ -842,8 +931,17 @@ const cafeNightLight = new THREE.PointLight(
 cafeNightLight.position.set(0, 2, 0);
 scene.add(cafeNightLight);
 
-// Cafe (lowered inside the globe)
-scene.add(createCafeEnvironment());
+// Cafe
+const cafeGroup = createCafeEnvironment();
+scene.add(cafeGroup);
+
+// Create robot
+const robot = createCafeRobot();
+
+cafeGroup.add(robot.group);
+
+// Demo robot movement
+runDemoLoop(robot);
 
 // Snow particles: local y = 0 is the snow level, so shift the group down to match
 const snowSystem = createSnowSystem();
@@ -865,6 +963,22 @@ function animate() {
   requestAnimationFrame(animate);
 
   const delta = Math.min(clock.getDelta(), 0.05);
+
+  // Update robot
+  robot.update(delta);
+
+  // Follow robot camera
+  if (cameraMode === 'follow') {
+    const robotPosition = new THREE.Vector3();
+
+    robot.group.getWorldPosition(robotPosition);
+
+    const desiredPosition = robotPosition.clone().add(followOffset);
+
+    camera.position.lerp(desiredPosition, 0.08);
+
+    controls.target.lerp(robotPosition, 0.08);
+  }
   // Update Day/Night system
   updateDayNight(delta);
 
@@ -881,4 +995,5 @@ function animate() {
   renderer.render(scene, camera);
 }
 
+setCameraMode('overview');
 animate();

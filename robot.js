@@ -100,7 +100,22 @@ export function createCafeRobot({
   elbow.add(box(0.08, 0.07, L2, 0xb0bec5, 0, 0, L2 / 2));
   const hand = joint(0, 0, L2);
   const tray = joint(0, 0, 0.2);
-  tray.add(box(0.5, 0.04, 0.4, 0xcccccc));
+
+
+  const trayMaterial = new THREE.MeshPhysicalMaterial({
+    color: 0xc5cbd1,
+    roughness: 0.22,
+    metalness: 0.65,
+    clearcoat: 0.5
+  });
+
+  const trayMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(0.5, 0.04, 0.4),
+    trayMaterial
+  );
+
+  tray.add(trayMesh);
+  
   const cup = new THREE.Mesh(
     new THREE.CylinderGeometry(0.08, 0.06, 0.16, 12),
     new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5, flatShading: true })
