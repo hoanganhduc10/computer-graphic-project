@@ -3,14 +3,13 @@ import { createCafeElements, setCafeElementsNightMode } from './cafeElements.js'
 import { createCafeLights } from './cafeLight.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import {createCafeRobot, runDemoLoop} from "./robot.js";
+import { createCafeRobot, runDemoLoop } from './robot.js';
 
 export const GRID_SIZE = 30;
 
 // Placeholder 30x30 layout: 1 = occupied cell, 0 = free cell
 function buildCafeMap() {
   const mapRows = Array.from({ length: GRID_SIZE }, () => new Array(GRID_SIZE).fill(0));
-
 
   // Table spots in the dining area
   for (let rowIndex = 8; rowIndex < GRID_SIZE - 3; rowIndex += 5) {
@@ -504,6 +503,55 @@ function addDoorFrame({ wallGroup, namePrefix, axis, fixedPos, start, end, mater
   addPiece('TopFrame', end - start, DOOR_FRAME_THICKNESS, (start + end) / 2, DOOR_HEIGHT - half);
 }
 
+// Cánh cửa gỗ + tay nắm
+function addDoorLeaf({ wallGroup, namePrefix, axis, fixedPos, start, end, material }) {
+  const width = end - start - DOOR_FRAME_THICKNESS * 2;
+  const height = DOOR_HEIGHT - DOOR_FRAME_THICKNESS;
+  const leafDepth = 0.12;
+  const center = (start + end) / 2;
+
+  const doorGroup = new THREE.Group();
+  doorGroup.name = `${namePrefix}Leaf`;
+
+  const panel = new THREE.Mesh(
+    axis === 'x'
+      ? new THREE.BoxGeometry(width, height, leafDepth)
+      : new THREE.BoxGeometry(leafDepth, height, width),
+    material
+  );
+  panel.position.set(
+    axis === 'x' ? center : fixedPos,
+    height / 2,
+    axis === 'x' ? fixedPos : center
+  );
+  doorGroup.add(panel);
+
+  const handleMat = new THREE.MeshStandardMaterial({
+    color: 0xc89d6c,
+    roughness: 0.35,
+    metalness: 0.7
+  });
+
+  const knobRadius = 0.11;
+  const knobGeometry = new THREE.SphereGeometry(knobRadius, 12, 10);
+  const knobOffset = width * 0.35;
+  const sideOffset = leafDepth / 2 + knobRadius * 0.75;
+
+  [-1, 1].forEach((sideSign) => {
+    const knob = new THREE.Mesh(knobGeometry, handleMat);
+    knob.name = `${namePrefix}Knob${sideSign > 0 ? 'Front' : 'Back'}`;
+    knob.position.set(
+      axis === 'x' ? center + knobOffset : fixedPos + sideSign * sideOffset,
+      height * 0.48,
+      axis === 'x' ? fixedPos + sideSign * sideOffset : center + knobOffset
+    );
+    doorGroup.add(knob);
+  });
+
+  wallGroup.add(doorGroup);
+}
+
+
 function createWoodFloorTexture() {
   const canvas = document.createElement('canvas');
   canvas.width = 1024;
@@ -619,7 +667,7 @@ function createPlasterTexture(baseColor) {
   texture.wrapT = THREE.RepeatWrapping;
 
   return texture;
-} 
+}
 
 export function createCafeEnvironment() {
   // Everything in this group uses local y = 0 as the cafe floor
@@ -652,7 +700,7 @@ export function createCafeEnvironment() {
   const wallThickness = WALL_THICKNESS;
   const halfGrid = HALF_GRID;
 
-    // Interior wall: warm cream plaster
+  // Interior wall: warm cream plaster
   const wallInteriorMaterial = new THREE.MeshStandardMaterial({
     map: createPlasterTexture('#eadcc8'),
     roughness: 0.95,
@@ -716,10 +764,19 @@ export function createCafeEnvironment() {
     fixedPos: leftWallXPos,
     uMin: -halfGrid,
     uMax: halfGrid,
-    windows: [ makeWindowOpening(5.5, 12.5)],
+    windows: [makeWindowOpening(5.5, 12.5)],
     door: { start: SIDE_DOOR_Z_MIN, end: SIDE_DOOR_Z_MAX, height: DOOR_HEIGHT }
   });
   addDoorFrame({
+    wallGroup: leftWallGroup,
+    namePrefix: 'SideDoor',
+    axis: 'z',
+    fixedPos: leftWallXPos,
+    start: SIDE_DOOR_Z_MIN,
+    end: SIDE_DOOR_Z_MAX,
+    material: frameMaterial
+  });
+  addDoorLeaf({
     wallGroup: leftWallGroup,
     namePrefix: 'SideDoor',
     axis: 'z',
@@ -760,8 +817,17 @@ export function createCafeEnvironment() {
   });
   frontWallGroup.name = 'FrontWallGroup';
 
-  // Wooden door frame
+  // Wooden door frame + door leaf
   addDoorFrame({
+    wallGroup: frontWallGroup,
+    namePrefix: 'Door',
+    axis: 'x',
+    fixedPos: frontWallZPos,
+    start: doorXMin,
+    end: doorXMax,
+    material: frameMaterial
+  });
+  addDoorLeaf({
     wallGroup: frontWallGroup,
     namePrefix: 'Door',
     axis: 'x',
@@ -774,19 +840,18 @@ export function createCafeEnvironment() {
   wallsGroup.add(frontWallGroup);
   cafeGroup.add(wallsGroup);
 
-  
   // Roof with snow cap
   cafeGroup.add(createCafeRoof(wallMaterial));
 
   // Elements (tree, props, etc.)
   cafeGroup.add(createCafeElements());
   cafeGroup.add(createCafeLights());
+
   // Lower the whole cafe so its floor sits on the snow level
   cafeGroup.position.y = SNOW_LEVEL_Y;
 
   return cafeGroup;
 }
-
 
 // Scene, camera, renderer
 const scene = new THREE.Scene();
@@ -828,7 +893,7 @@ const cameraModes = [
 
 const cameraButtons = {};
 
-cameraModes.forEach(mode => {
+cameraModes.forEach((mode) => {
   const button = document.createElement('button');
 
   button.textContent = mode.label;
@@ -849,7 +914,7 @@ cameraModes.forEach(mode => {
 
   cameraPanel.appendChild(button);
   cameraButtons[mode.id] = button;
-  });
+});
 
 const controls = new OrbitControls(camera, renderer.domElement);
 
@@ -866,7 +931,6 @@ controls.mouseButtons = {
   MIDDLE: THREE.MOUSE.PAN,
   RIGHT: THREE.MOUSE.PAN
 };
-
 
 // ==============================
 // CAMERA MODES
@@ -900,8 +964,7 @@ function setCameraMode(mode) {
   controls.update();
 
   Object.entries(cameraButtons).forEach(([id, button]) => {
-    button.style.background =
-      id === mode ? '#e67e22' : '#34495e';
+    button.style.background = id === mode ? '#e67e22' : '#34495e';
   });
 }
 
@@ -959,11 +1022,7 @@ const nightBackground = new THREE.Color(0x10182f);
 
 scene.background.copy(dayBackground);
 
-const hemisphereLight = new THREE.HemisphereLight(
-  0xffffff,
-  0x8d9b72,
-  1.2
-);
+const hemisphereLight = new THREE.HemisphereLight(0xffffff, 0x8d9b72, 1.2);
 scene.add(hemisphereLight);
 
 // Day / Night configuration
@@ -978,61 +1037,37 @@ const AUTO_CYCLE_SPEED = 0.025;
 
 // Update day/night lighting
 function updateDayNight(delta) {
-
   // Automatic day/night cycle
   if (autoMode) {
     autoCycleTime = (autoCycleTime + AUTO_CYCLE_SPEED * delta) % 2;
 
-    targetTime = autoCycleTime <= 1
-      ? autoCycleTime
-      : 2 - autoCycleTime;
+    targetTime = autoCycleTime <= 1 ? autoCycleTime : 2 - autoCycleTime;
   }
 
   // Smooth transition
-  const transitionFactor = 1 - Math.exp(
-    -TRANSITION_SPEED * delta * 60
-  );
+  const transitionFactor = 1 - Math.exp(-TRANSITION_SPEED * delta * 60);
 
-  dayNightFactor = THREE.MathUtils.lerp(
-    dayNightFactor,
-    targetTime,
-    transitionFactor
-  );
+  dayNightFactor = THREE.MathUtils.lerp(dayNightFactor, targetTime, transitionFactor);
 
   const t = dayNightFactor;
 
   // Background
-  scene.background.copy(dayBackground).lerp(
-    nightBackground,
-    t
-  );
+  scene.background.copy(dayBackground).lerp(nightBackground, t);
 
   // Hemisphere Light
-  hemisphereLight.color
-    .set(0xffffff)
-    .lerp(new THREE.Color(0x25365f), t);
+  hemisphereLight.color.set(0xffffff).lerp(new THREE.Color(0x25365f), t);
 
-  hemisphereLight.groundColor
-    .set(0x8d9b72)
-    .lerp(new THREE.Color(0x171b2c), t);
+  hemisphereLight.groundColor.set(0x8d9b72).lerp(new THREE.Color(0x171b2c), t);
 
-  hemisphereLight.intensity = THREE.MathUtils.lerp(
-    1.2, 0.25, t
-  );
+  hemisphereLight.intensity = THREE.MathUtils.lerp(1.2, 0.25, t);
 
   // Directional Light
-  directionalLight.color
-    .set(0xffffff)
-    .lerp(new THREE.Color(0x879acb), t);
+  directionalLight.color.set(0xffffff).lerp(new THREE.Color(0x879acb), t);
 
-  directionalLight.intensity = THREE.MathUtils.lerp(
-    1.5, 0.15, t
-  );
+  directionalLight.intensity = THREE.MathUtils.lerp(1.5, 0.15, t);
 
   // Warm cafe light
-  cafeNightLight.intensity = THREE.MathUtils.lerp(
-    0, 2, t
-  );
+  cafeNightLight.intensity = THREE.MathUtils.lerp(0, 2, t);
 
   // Christmas tree light
   setCafeElementsNightMode(t);
@@ -1056,7 +1091,6 @@ const toggleButton = document.createElement('button');
 toggleButton.textContent = 'Switch to Night';
 
 toggleButton.onclick = () => {
-
   // Pause automatic mode
   autoMode = false;
 
@@ -1074,36 +1108,24 @@ const autoButton = document.createElement('button');
 autoButton.textContent = 'Enable Auto Mode';
 
 autoButton.onclick = () => {
-
   autoMode = !autoMode;
 
   // Start automatic cycle from current state
   if (autoMode) {
-    autoCycleTime = dayNightFactor <= 1
-      ? dayNightFactor
-      : 2 - dayNightFactor;
+    autoCycleTime = dayNightFactor <= 1 ? dayNightFactor : 2 - dayNightFactor;
   }
 
-  autoButton.textContent = autoMode
-    ? 'Disable Auto Mode'
-    : 'Enable Auto Mode';
+  autoButton.textContent = autoMode ? 'Disable Auto Mode' : 'Enable Auto Mode';
 };
 
 controlPanel.appendChild(autoButton);
 
 // Update button text
 function updateButtonText() {
-  toggleButton.textContent =
-    dayNightFactor < 0.5
-      ? 'Switch to Night'
-      : 'Switch to Day';
+  toggleButton.textContent = dayNightFactor < 0.5 ? 'Switch to Night' : 'Switch to Day';
 }
 
-const cafeNightLight = new THREE.PointLight(
-  0xffb45c,
-  0,
-  12
-);
+const cafeNightLight = new THREE.PointLight(0xffb45c, 0, 12);
 
 cafeNightLight.position.set(0, 2, 0);
 scene.add(cafeNightLight);
