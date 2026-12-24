@@ -3,6 +3,7 @@ import { createCafeElements, setCafeElementsNightMode } from './cafeElements.js'
 import { createCafeLights } from './cafeLight.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import {createCafeRobot, runDemoLoop} from "./robot.js";
 
 export const GRID_SIZE = 30;
 
@@ -338,6 +339,8 @@ function buildSegmentedWallWithWindows({
   windows = [],
   door = null,
   wallMaterial,
+  wallInteriorMaterial,
+  wallExteriorMaterial,
   frameMaterial,
   glassMaterial
 }) {
@@ -361,7 +364,42 @@ function buildSegmentedWallWithWindows({
       axis === 'x'
         ? new THREE.BoxGeometry(along, height, depth)
         : new THREE.BoxGeometry(depth, height, along);
-    const boxMesh = new THREE.Mesh(boxGeometry, material);
+
+    let meshMaterial = material;
+
+    if (material === wallMaterial) {
+      const faceMaterials = [
+        wallMaterial, // Right (+X)
+        wallMaterial, // Left (-X)
+        wallMaterial, // Top
+        wallMaterial, // Bottom
+        wallMaterial, // Front (+Z)
+        wallMaterial  // Back (-Z)
+      ];
+
+      if (axis === 'x') {
+        if (fixedPos < 0) {
+          faceMaterials[4] = wallInteriorMaterial;
+          faceMaterials[5] = wallExteriorMaterial;
+        } else {
+          faceMaterials[4] = wallExteriorMaterial;
+          faceMaterials[5] = wallInteriorMaterial;
+        }
+      } else {
+        if (fixedPos < 0) {
+          faceMaterials[0] = wallInteriorMaterial;
+          faceMaterials[1] = wallExteriorMaterial;
+        } else {
+          faceMaterials[0] = wallExteriorMaterial;
+          faceMaterials[1] = wallInteriorMaterial;
+        }
+      }
+
+      meshMaterial = faceMaterials;
+    }
+
+    const boxMesh = new THREE.Mesh(boxGeometry, meshMaterial);
+
     const alongCenter = (uA + uB) / 2;
     const heightCenter = (y0 + y1) / 2;
     if (axis === 'x') {
@@ -466,6 +504,123 @@ function addDoorFrame({ wallGroup, namePrefix, axis, fixedPos, start, end, mater
   addPiece('TopFrame', end - start, DOOR_FRAME_THICKNESS, (start + end) / 2, DOOR_HEIGHT - half);
 }
 
+function createWoodFloorTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 1024;
+
+  const ctx = canvas.getContext('2d');
+
+  const rowCount = 24;
+  const rowHeight = canvas.height / rowCount;
+
+  // Wooden background
+  ctx.fillStyle = '#b88759';
+  ctx.fillRect(0, 0, 1024, 1024);
+
+  for (let row = 0; row < rowCount; row++) {
+    const y = row * rowHeight;
+    const offset = row % 2 === 0 ? 0 : 110;
+
+    let x = -offset;
+
+    while (x < 1024) {
+      const width = 230 + Math.random() * 130;
+
+      // Slight color variation
+      const colors = [
+        '#c99b6b',
+        '#b9895c',
+        '#c29465',
+        '#ae7d53',
+        '#d0a476'
+      ];
+
+      ctx.fillStyle = colors[
+        Math.floor(Math.random() * colors.length)
+      ];
+
+      ctx.fillRect(x + 1, y + 1, width - 2, rowHeight - 2);
+
+      // Wood grain
+      for (let i = 0; i < 9; i++) {
+        const grainY = y + Math.random() * rowHeight;
+
+        ctx.beginPath();
+        ctx.moveTo(x + 8, grainY);
+
+        ctx.bezierCurveTo(
+          x + width * 0.3,
+          grainY - 3,
+          x + width * 0.7,
+          grainY + 3,
+          x + width - 8,
+          grainY
+        );
+
+        ctx.strokeStyle = 'rgba(85, 49, 25, 0.13)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+
+      x += width;
+    }
+  }
+
+  // Dark seams between wooden planks
+  ctx.strokeStyle = 'rgba(65, 42, 25, 0.35)';
+  ctx.lineWidth = 3;
+
+  for (let row = 0; row <= rowCount; row++) {
+    ctx.beginPath();
+    ctx.moveTo(0, row * rowHeight);
+    ctx.lineTo(1024, row * rowHeight);
+    ctx.stroke();
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+
+  return texture;
+}
+
+function createPlasterTexture(baseColor) {
+  const canvas = document.createElement('canvas');
+
+  canvas.width = 512;
+  canvas.height = 512;
+
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = baseColor;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Fine plaster surface details
+  for (let i = 0; i < 4500; i++) {
+    const x = Math.random() * 512;
+    const y = Math.random() * 512;
+
+    const size = Math.random() * 2 + 0.5;
+
+    ctx.fillStyle = Math.random() > 0.5
+      ? 'rgba(255,255,255,0.10)'
+      : 'rgba(90,65,45,0.07)';
+
+    ctx.fillRect(x, y, size, size);
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+
+  return texture;
+} 
+
 export function createCafeEnvironment() {
   // Everything in this group uses local y = 0 as the cafe floor
   const cafeGroup = new THREE.Group();
@@ -474,9 +629,9 @@ export function createCafeEnvironment() {
   // Inner wooden cafe floor (top face at local y = 0.01, above the snow plane)
   const innerFloorGeometry = new THREE.BoxGeometry(GRID_SIZE, 0.01, GRID_SIZE);
   const innerFloorMaterial = new THREE.MeshStandardMaterial({
-    color: 0xc89d6c,
-    roughness: 0.65,
-    metalness: 0.05
+    map: createWoodFloorTexture(),
+    roughness: 0.9,
+    metalness: 0.0
   });
   const innerFloorMesh = new THREE.Mesh(innerFloorGeometry, innerFloorMaterial);
   innerFloorMesh.position.y = 0.005;
@@ -497,11 +652,22 @@ export function createCafeEnvironment() {
   const wallThickness = WALL_THICKNESS;
   const halfGrid = HALF_GRID;
 
-  const wallMaterial = new THREE.MeshStandardMaterial({
-    color: 0xd49a6a,
-    roughness: 0.85,
+    // Interior wall: warm cream plaster
+  const wallInteriorMaterial = new THREE.MeshStandardMaterial({
+    map: createPlasterTexture('#eadcc8'),
+    roughness: 0.95,
     metalness: 0.0
   });
+
+  // Exterior wall: warm beige plaster
+  const wallExteriorMaterial = new THREE.MeshStandardMaterial({
+    map: createPlasterTexture('#c9a58a'),
+    roughness: 0.95,
+    metalness: 0.0
+  });
+
+  // Default wall material for roof gable
+  const wallMaterial = wallInteriorMaterial;
 
   // Shared window materials
   const frameMaterial = new THREE.MeshStandardMaterial({
@@ -509,15 +675,20 @@ export function createCafeEnvironment() {
     roughness: 0.6,
     metalness: 0.05
   });
-  const glassMaterial = new THREE.MeshStandardMaterial({
-    color: 0x87ceeb,
+
+  const glassMaterial = new THREE.MeshPhysicalMaterial({
+    color: 0xc5e6f7,
     transparent: true,
-    opacity: 0.35,
-    roughness: 0.1,
-    metalness: 0.1
+    opacity: 0.22,
+    roughness: 0.08,
+    metalness: 0.0,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    depthWrite: false,
+    side: THREE.DoubleSide
   });
 
-  const wallBuildBase = { wallMaterial, frameMaterial, glassMaterial };
+  const wallBuildBase = { wallMaterial, wallInteriorMaterial, wallExteriorMaterial, frameMaterial, glassMaterial };
 
   // Back and front walls run past the corners; left and right walls fit between them
   const outerMin = -halfGrid - wallThickness;
@@ -634,10 +805,105 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 document.body.appendChild(renderer.domElement);
 
+// Camera mode panel
+const cameraPanel = document.createElement('div');
+
+cameraPanel.style.cssText = `
+  position: fixed;
+  top: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 10px;
+  z-index: 1000;
+`;
+
+document.body.appendChild(cameraPanel);
+
+const cameraModes = [
+  { id: 'overview', label: 'Toàn cảnh' },
+  { id: 'free', label: 'Xoay tự do' },
+  { id: 'follow', label: 'Theo robot' }
+];
+
+const cameraButtons = {};
+
+cameraModes.forEach(mode => {
+  const button = document.createElement('button');
+
+  button.textContent = mode.label;
+
+  button.style.cssText = `
+    padding: 10px 18px;
+    border: none;
+    border-radius: 8px;
+    background: #34495e;
+    color: white;
+    font-size: 14px;
+    cursor: pointer;
+  `;
+
+  button.addEventListener('click', () => {
+    setCameraMode(mode.id);
+  });
+
+  cameraPanel.appendChild(button);
+  cameraButtons[mode.id] = button;
+  });
+
 const controls = new OrbitControls(camera, renderer.domElement);
+
 controls.target.set(0, -6, 0);
+
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
+
+// Mouse controls
+controls.enablePan = true;
+
+controls.mouseButtons = {
+  LEFT: THREE.MOUSE.ROTATE,
+  MIDDLE: THREE.MOUSE.PAN,
+  RIGHT: THREE.MOUSE.PAN
+};
+
+
+// ==============================
+// CAMERA MODES
+// ==============================
+
+let cameraMode = 'overview';
+
+const overviewPosition = new THREE.Vector3(65, 45, 75);
+const overviewTarget = new THREE.Vector3(0, -5, 0);
+
+const followOffset = new THREE.Vector3(8, 6, 10);
+
+function setCameraMode(mode) {
+  cameraMode = mode;
+
+  controls.enabled = mode === 'free';
+
+  if (mode === 'overview') {
+    camera.position.copy(overviewPosition);
+    controls.target.copy(overviewTarget);
+  }
+
+  if (mode === 'free') {
+    // Giữ nguyên góc camera hiện tại
+  }
+
+  if (mode === 'follow') {
+    // Camera được cập nhật trong animate()
+  }
+
+  controls.update();
+
+  Object.entries(cameraButtons).forEach(([id, button]) => {
+    button.style.background =
+      id === mode ? '#e67e22' : '#34495e';
+  });
+}
 
 // Zoom: get much closer, and zoom toward the cursor so any corner of the cafe can be inspected
 controls.minDistance = 1.5;
@@ -842,8 +1108,17 @@ const cafeNightLight = new THREE.PointLight(
 cafeNightLight.position.set(0, 2, 0);
 scene.add(cafeNightLight);
 
-// Cafe (lowered inside the globe)
-scene.add(createCafeEnvironment());
+// Cafe
+const cafeGroup = createCafeEnvironment();
+scene.add(cafeGroup);
+
+// Create robot
+const robot = createCafeRobot();
+
+cafeGroup.add(robot.group);
+
+// Demo robot movement
+runDemoLoop(robot);
 
 // Snow particles: local y = 0 is the snow level, so shift the group down to match
 const snowSystem = createSnowSystem();
@@ -865,6 +1140,22 @@ function animate() {
   requestAnimationFrame(animate);
 
   const delta = Math.min(clock.getDelta(), 0.05);
+
+  // Update robot
+  robot.update(delta);
+
+  // Follow robot camera
+  if (cameraMode === 'follow') {
+    const robotPosition = new THREE.Vector3();
+
+    robot.group.getWorldPosition(robotPosition);
+
+    const desiredPosition = robotPosition.clone().add(followOffset);
+
+    camera.position.lerp(desiredPosition, 0.08);
+
+    controls.target.lerp(robotPosition, 0.08);
+  }
   // Update Day/Night system
   updateDayNight(delta);
 
@@ -881,4 +1172,5 @@ function animate() {
   renderer.render(scene, camera);
 }
 
+setCameraMode('overview');
 animate();

@@ -111,7 +111,7 @@ const CHAIR_RADIUS = 0.85;
 const CHAIR_SEAT_HEIGHT = 0.95;           // floor to seat top
 const CHAIR_CUSHION_THICKNESS = 0.16;
 const CHAIR_BASE_INSET = 0.05;            // base is slightly narrower than the cushion
-const CHAIR_SEGMENTS = 16;
+const CHAIR_SEGMENTS = 24;
 const CHAIR_BACK_HEIGHT = 1.0;            // rise above the seat top
 const CHAIR_BACK_THICKNESS = 0.14;
 const CHAIR_BACK_ARC = Math.PI * 0.7;
@@ -273,11 +273,11 @@ function createChristmasTree() {
 }
 
 // Flat-shaded wood material
-function createWoodMaterial(color, roughness = 0.7) {
+function createWoodMaterial(color, roughness = 0.78) {
   return new THREE.MeshStandardMaterial({
     color,
     roughness,
-    metalness: 0.05,
+    metalness: 0.0,
     flatShading: true,
   });
 }
@@ -423,20 +423,43 @@ function createRoundBlockTable({
 
   const baseHeight = height - topThickness;
 
-  // Solid cylinder base
-  const baseMesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(baseRadius, baseRadius, baseHeight, segments),
+    // Wide decorative foot
+  const footHeight = 0.18;
+  const footRadius = 0.85;
+
+  const footMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(
+      footRadius * 0.92,
+      footRadius,
+      footHeight,
+      24
+    ),
     baseMaterial
   );
-  baseMesh.name = `${name}Base`;
-  baseMesh.position.y = baseHeight / 2;
-  baseMesh.castShadow = true;
-  baseMesh.receiveShadow = true;
-  tableGroup.add(baseMesh);
+
+  footMesh.name = `${name}Foot`;
+  footMesh.position.y = footHeight / 2;
+  footMesh.castShadow = true;
+  footMesh.receiveShadow = true;
+  tableGroup.add(footMesh);
+
+  // Central table pedestal
+  const columnHeight = baseHeight - footHeight;
+
+  const columnMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.38, 0.48, columnHeight, 16),
+    baseMaterial
+  );
+
+  columnMesh.name = `${name}Pedestal`;
+  columnMesh.position.y = footHeight + columnHeight / 2;
+  columnMesh.castShadow = true;
+  columnMesh.receiveShadow = true;
+  tableGroup.add(columnMesh);
 
   // Thin cylinder top, overhanging the base evenly
   const topMesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(baseRadius + overhang, baseRadius + overhang, topThickness, segments),
+    new THREE.CylinderGeometry(baseRadius + overhang, baseRadius + overhang, topThickness, 32),
     topMaterial
   );
   topMesh.name = `${name}Top`;
@@ -746,7 +769,12 @@ function createChairAssets() {
     ),
     backGeometry: createChairBackGeometry(),
     baseMaterial: createWoodMaterial(CHAIR_BASE_COLOR, 0.7),
-    cushionMaterial: createWoodMaterial(CHAIR_CUSHION_COLOR, 0.85),
+    cushionMaterial: new THREE.MeshStandardMaterial({
+      color: CHAIR_CUSHION_COLOR,
+      roughness: 0.95,
+      metalness: 0.0,
+      flatShading: false,
+    }),
     backMaterial: createWoodMaterial(CHAIR_BACK_COLOR, 0.6),
   };
 }
@@ -819,11 +847,18 @@ function createCafeChairs() {
 
 // Geometries and materials shared by every bottle and cup
 function createPropAssets() {
+
   const createCupMaterial = (color) => {
-    const material = createWoodMaterial(color, 0.4);
-    material.side = THREE.DoubleSide; // the inside of the open cylinder stays visible
-    return material;
+  return new THREE.MeshPhysicalMaterial({
+    color,
+    roughness: 0.2,
+    metalness: 0.0,
+    clearcoat: 0.8,
+    clearcoatRoughness: 0.12,
+    side: THREE.DoubleSide
+  });
   };
+
   const discRadius = CUP_RADIUS_BOTTOM - 0.005;
 
   return {
