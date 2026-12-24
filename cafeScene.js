@@ -339,6 +339,8 @@ function buildSegmentedWallWithWindows({
   windows = [],
   door = null,
   wallMaterial,
+  wallInteriorMaterial,
+  wallExteriorMaterial,
   frameMaterial,
   glassMaterial
 }) {
@@ -362,7 +364,42 @@ function buildSegmentedWallWithWindows({
       axis === 'x'
         ? new THREE.BoxGeometry(along, height, depth)
         : new THREE.BoxGeometry(depth, height, along);
-    const boxMesh = new THREE.Mesh(boxGeometry, material);
+
+    let meshMaterial = material;
+
+    if (material === wallMaterial) {
+      const faceMaterials = [
+        wallMaterial, // Right (+X)
+        wallMaterial, // Left (-X)
+        wallMaterial, // Top
+        wallMaterial, // Bottom
+        wallMaterial, // Front (+Z)
+        wallMaterial  // Back (-Z)
+      ];
+
+      if (axis === 'x') {
+        if (fixedPos < 0) {
+          faceMaterials[4] = wallInteriorMaterial;
+          faceMaterials[5] = wallExteriorMaterial;
+        } else {
+          faceMaterials[4] = wallExteriorMaterial;
+          faceMaterials[5] = wallInteriorMaterial;
+        }
+      } else {
+        if (fixedPos < 0) {
+          faceMaterials[0] = wallInteriorMaterial;
+          faceMaterials[1] = wallExteriorMaterial;
+        } else {
+          faceMaterials[0] = wallExteriorMaterial;
+          faceMaterials[1] = wallInteriorMaterial;
+        }
+      }
+
+      meshMaterial = faceMaterials;
+    }
+
+    const boxMesh = new THREE.Mesh(boxGeometry, meshMaterial);
+
     const alongCenter = (uA + uB) / 2;
     const heightCenter = (y0 + y1) / 2;
     if (axis === 'x') {
@@ -467,6 +504,123 @@ function addDoorFrame({ wallGroup, namePrefix, axis, fixedPos, start, end, mater
   addPiece('TopFrame', end - start, DOOR_FRAME_THICKNESS, (start + end) / 2, DOOR_HEIGHT - half);
 }
 
+function createWoodFloorTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 1024;
+
+  const ctx = canvas.getContext('2d');
+
+  const rowCount = 24;
+  const rowHeight = canvas.height / rowCount;
+
+  // Wooden background
+  ctx.fillStyle = '#b88759';
+  ctx.fillRect(0, 0, 1024, 1024);
+
+  for (let row = 0; row < rowCount; row++) {
+    const y = row * rowHeight;
+    const offset = row % 2 === 0 ? 0 : 110;
+
+    let x = -offset;
+
+    while (x < 1024) {
+      const width = 230 + Math.random() * 130;
+
+      // Slight color variation
+      const colors = [
+        '#c99b6b',
+        '#b9895c',
+        '#c29465',
+        '#ae7d53',
+        '#d0a476'
+      ];
+
+      ctx.fillStyle = colors[
+        Math.floor(Math.random() * colors.length)
+      ];
+
+      ctx.fillRect(x + 1, y + 1, width - 2, rowHeight - 2);
+
+      // Wood grain
+      for (let i = 0; i < 9; i++) {
+        const grainY = y + Math.random() * rowHeight;
+
+        ctx.beginPath();
+        ctx.moveTo(x + 8, grainY);
+
+        ctx.bezierCurveTo(
+          x + width * 0.3,
+          grainY - 3,
+          x + width * 0.7,
+          grainY + 3,
+          x + width - 8,
+          grainY
+        );
+
+        ctx.strokeStyle = 'rgba(85, 49, 25, 0.13)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+
+      x += width;
+    }
+  }
+
+  // Dark seams between wooden planks
+  ctx.strokeStyle = 'rgba(65, 42, 25, 0.35)';
+  ctx.lineWidth = 3;
+
+  for (let row = 0; row <= rowCount; row++) {
+    ctx.beginPath();
+    ctx.moveTo(0, row * rowHeight);
+    ctx.lineTo(1024, row * rowHeight);
+    ctx.stroke();
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+
+  return texture;
+}
+
+function createPlasterTexture(baseColor) {
+  const canvas = document.createElement('canvas');
+
+  canvas.width = 512;
+  canvas.height = 512;
+
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = baseColor;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Fine plaster surface details
+  for (let i = 0; i < 4500; i++) {
+    const x = Math.random() * 512;
+    const y = Math.random() * 512;
+
+    const size = Math.random() * 2 + 0.5;
+
+    ctx.fillStyle = Math.random() > 0.5
+      ? 'rgba(255,255,255,0.10)'
+      : 'rgba(90,65,45,0.07)';
+
+    ctx.fillRect(x, y, size, size);
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+
+  return texture;
+} 
+
 export function createCafeEnvironment() {
   // Everything in this group uses local y = 0 as the cafe floor
   const cafeGroup = new THREE.Group();
@@ -475,9 +629,9 @@ export function createCafeEnvironment() {
   // Inner wooden cafe floor (top face at local y = 0.01, above the snow plane)
   const innerFloorGeometry = new THREE.BoxGeometry(GRID_SIZE, 0.01, GRID_SIZE);
   const innerFloorMaterial = new THREE.MeshStandardMaterial({
-    color: 0xc89d6c,
-    roughness: 0.65,
-    metalness: 0.05
+    map: createWoodFloorTexture(),
+    roughness: 0.9,
+    metalness: 0.0
   });
   const innerFloorMesh = new THREE.Mesh(innerFloorGeometry, innerFloorMaterial);
   innerFloorMesh.position.y = 0.005;
@@ -498,11 +652,22 @@ export function createCafeEnvironment() {
   const wallThickness = WALL_THICKNESS;
   const halfGrid = HALF_GRID;
 
-  const wallMaterial = new THREE.MeshStandardMaterial({
-    color: 0xd49a6a,
-    roughness: 0.85,
+    // Interior wall: warm cream plaster
+  const wallInteriorMaterial = new THREE.MeshStandardMaterial({
+    map: createPlasterTexture('#eadcc8'),
+    roughness: 0.95,
     metalness: 0.0
   });
+
+  // Exterior wall: warm beige plaster
+  const wallExteriorMaterial = new THREE.MeshStandardMaterial({
+    map: createPlasterTexture('#c9a58a'),
+    roughness: 0.95,
+    metalness: 0.0
+  });
+
+  // Default wall material for roof gable
+  const wallMaterial = wallInteriorMaterial;
 
   // Shared window materials
   const frameMaterial = new THREE.MeshStandardMaterial({
@@ -523,7 +688,7 @@ export function createCafeEnvironment() {
     side: THREE.DoubleSide
   });
 
-  const wallBuildBase = { wallMaterial, frameMaterial, glassMaterial };
+  const wallBuildBase = { wallMaterial, wallInteriorMaterial, wallExteriorMaterial, frameMaterial, glassMaterial };
 
   // Back and front walls run past the corners; left and right walls fit between them
   const outerMin = -halfGrid - wallThickness;
@@ -687,9 +852,21 @@ cameraModes.forEach(mode => {
   });
 
 const controls = new OrbitControls(camera, renderer.domElement);
+
 controls.target.set(0, -6, 0);
+
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
+
+// Mouse controls
+controls.enablePan = true;
+
+controls.mouseButtons = {
+  LEFT: THREE.MOUSE.ROTATE,
+  MIDDLE: THREE.MOUSE.PAN,
+  RIGHT: THREE.MOUSE.PAN
+};
+
 
 // ==============================
 // CAMERA MODES
