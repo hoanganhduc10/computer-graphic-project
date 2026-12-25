@@ -141,7 +141,7 @@ export function createCafeRobot({
     const a2 = lerp(ARM_HOME.elbow, ARM_REACH.elbow, kArm);
     shoulder.rotation.x = a1;
     elbow.rotation.x = a2;
-    hand.rotation.x = -(a1 + a2); // bù góc để khay luôn nằm ngang
+    hand.rotation.x = -(a1 + a2); 
   }
   setPose(0, 0);
 
@@ -151,7 +151,7 @@ export function createCafeRobot({
   const wheelRadius = 0.2 * scale;
   const halfTrack = 0.36 * scale;
 
-  // Trạng thái di chuyển
+  //Movement
   let queue = [];
   let onArrive = null;
   let facingCell = null;
